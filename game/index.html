@@ -1,0 +1,961 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>THERMAL THIEF v4 — steal lift over Vardane Vale</title>
+<style>
+  html,body{margin:0;padding:0;background:#0b2a4a;height:100%;overflow:hidden;
+    font-family:"Segoe UI",system-ui,-apple-system,sans-serif;color:#fff}
+  #wrap{position:fixed;inset:0}
+  canvas{display:block;width:100%;height:100%}
+  #overlay{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
+    background:rgba(6,30,58,.55);backdrop-filter:blur(2px)}
+  .panel{background:linear-gradient(160deg,#fdfdf8,#eef6ff);color:#12304f;border-radius:18px;
+    padding:22px 26px;max-width:880px;width:min(92vw,880px);max-height:92vh;overflow:auto;
+    box-shadow:0 24px 60px rgba(0,0,0,.45)}
+  .panel h1{margin:0 0 2px;font-size:34px;letter-spacing:.5px}
+  .panel h1 .red{color:#d7263d}
+  .sub{margin:0 0 14px;color:#3c5a78;font-size:15px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:10px}
+  .card{border:2px solid #cfe0f2;border-radius:12px;padding:10px 12px;cursor:pointer;background:#fff}
+  .card:hover{border-color:#f4a259}
+  .card.sel{border-color:#d7263d;background:#fff4f5}
+  .card b{display:block;font-size:15px}
+  .card span{font-size:12.5px;color:#4a6a8a;line-height:1.35;display:block}
+  .card .grade{float:right;font-weight:800;color:#1b8a4b;font-size:17px}
+  button{background:#d7263d;color:#fff;border:0;border-radius:10px;padding:12px 26px;
+    font-size:17px;font-weight:700;cursor:pointer}
+  button:hover{background:#b31c30}
+  button.ghost{background:#e7f0fa;color:#12304f}
+  .row{display:flex;gap:10px;align-items:center;margin-top:16px;flex-wrap:wrap}
+  .tabs{display:flex;gap:8px;margin:10px 0}
+  .tabs button{padding:8px 16px;font-size:14px;background:#e7f0fa;color:#12304f}
+  .tabs button.on{background:#12304f;color:#fff}
+  .feat{display:flex;gap:8px;align-items:baseline;padding:5px 0;border-bottom:1px dashed #d5e4f3;font-size:14px}
+  .feat .done{color:#1b8a4b;font-weight:800}
+  .feat .todo{color:#9db4c9;font-weight:800}
+  kbd{background:#12304f;color:#fff;border-radius:5px;padding:1px 7px;font-size:12px}
+  #toast{position:absolute;left:50%;top:16%;transform:translateX(-50%);background:rgba(18,48,79,.92);
+    padding:12px 26px;border-radius:999px;font-size:20px;font-weight:800;opacity:0;transition:opacity .25s;
+    pointer-events:none;white-space:nowrap}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <canvas id="cv"></canvas>
+  <div id="toast"></div>
+  <div id="overlay"></div>
+</div>
+<script>
+"use strict";
+/* =====================================================================
+   THERMAL THIEF v4
+   An engineless glider over Vardane Vale. Altitude is never given, only
+   stolen: from thermal columns, from ridge lift, and — best of all —
+   from the wake of a rival glider you tailgate. Dive to buy speed,
+   climb to spend it. Thread the ring sequence before you sink to the
+   fields.
+   ===================================================================== */
+
+// ---------- DATA TABLES (the counts in the title are these tables) ----
+
+// 12 sorties across the Vale. rings: sequence length; par: seconds for an
+// S grade; wind: m/s crosswind; rivals: how many of the roster fly it.
+const SORTIES = [
+  { id:"s01", name:"First Theft",        place:"Millbrook Fields", rings:5,  par:95,  wind:1, rivals:3, startAlt:900,  blurb:"Learn to steal. One fat thermal, forgiving rings." },
+  { id:"s02", name:"Riverbend Run",      place:"Sarn River",       rings:6,  par:105, wind:2, rivals:4, startAlt:950,  blurb:"Follow the river thermals downstream." },
+  { id:"s03", name:"Village Roofs",      place:"Lower Vardane",    rings:6,  par:100, wind:2, rivals:5, startAlt:880,  blurb:"Roof-heat bubbles over the village. Low and rude." },
+  { id:"s04", name:"Ridge Waltz",        place:"Kestrel Ridge",    rings:7,  par:115, wind:4, rivals:5, startAlt:1100, blurb:"Ridge lift only — the thermals are switched off." },
+  { id:"s05", name:"The Wake Market",    place:"Fairground Flats", rings:7,  par:110, wind:2, rivals:9, startAlt:1000, blurb:"Nine rivals, one thermal. Queue-jump or sink." },
+  { id:"s06", name:"Lake Mirror",        place:"Lake Ondine",      rings:7,  par:120, wind:3, rivals:6, startAlt:1050, blurb:"Dead air over cold water. Steal or swim." },
+  { id:"s07", name:"Quarry Chimneys",    place:"Bracken Quarry",   rings:8,  par:120, wind:3, rivals:7, startAlt:1150, blurb:"Narrow, violent chimneys of lift." },
+  { id:"s08", name:"Harvest Swarms",     place:"Goldacre",         rings:8,  par:125, wind:2, rivals:10,startAlt:1000, blurb:"Every rival in the Vale wants the same column." },
+  { id:"s09", name:"Storm's Edge",       place:"North Escarpment", rings:8,  par:115, wind:6, rivals:6, startAlt:1250, blurb:"Gust front. Big lift, bigger sink between." },
+  { id:"s10", name:"Dusk Patrol",        place:"Ember Hollow",     rings:9,  par:135, wind:2, rivals:8, startAlt:1100, blurb:"Thermals dying with the light. Wakes only." },
+  { id:"s11", name:"The Long Glide",     place:"Vardane Vale",     rings:10, par:160, wind:3, rivals:8, startAlt:1400, blurb:"The whole valley, one altitude budget." },
+  { id:"s12", name:"Thief of Thieves",   place:"Crown Thermal",    rings:10, par:150, wind:4, rivals:12,startAlt:1300, blurb:"Twelve rivals circling the Crown. Take it from them." },
+];
+
+// 24 rival gliders. skill: how tight they circle (wake quality);
+// colour: their wing paint, distinct so you can call your mark.
+const RIVALS = [
+  ["Mara Voss","#d7263d",0.92],["Ilya Petrenko","#1d7874",0.88],["June Okafor","#f4a259",0.85],
+  ["Tomas Lindqvist","#4361ee",0.90],["Priya Nair","#9b5de5",0.87],["Hugo Marchetti","#00a896",0.80],
+  ["Sana Iqbal","#ef476f",0.89],["Felix Braun","#118ab2",0.84],["Aiko Tanaka","#ffd166",0.93],
+  ["Ruth Callahan","#06d6a0",0.78],["Mateo Ruiz","#e76f51",0.86],["Ingrid Solberg","#7f5539",0.82],
+  ["Kofi Mensah","#3a86ff",0.91],["Lena Fischer","#ff70a6",0.83],["Omar Haddad","#70d6ff",0.88],
+  ["Greta Nilsen","#a7c957",0.79],["Yusuf Adeyemi","#bc4749",0.90],["Clara Dubois","#5e60ce",0.85],
+  ["Nils Bergström","#f15bb5",0.81],["Ana Petrova","#00bbf9",0.94],["Diego Fuentes","#fee440",0.77],
+  ["Hana Kim","#9b2226",0.89],["Piotr Nowak","#606c38",0.84],["Wren Halloway","#7209b7",0.96],
+].map(([name, colour, skill], i) => ({ id:"r"+(i+1), name, colour, skill }));
+
+// 18 wing refits. Every number is wired into the flight model:
+// sink: m/s of sink removed; lift: thermal/wake capture multiplier;
+// speed: top-speed multiplier; turn: bank rate multiplier; ring: ring
+// capture radius bonus in metres.
+const REFITS = [
+  { id:"f01", name:"Polished Gelcoat",   cost:40,  sink:0.06, lift:1.00, speed:1.00, turn:1.00, ring:0,  blurb:"-0.06 m/s sink. Shiny thieves slip." },
+  { id:"f02", name:"Winglets, Short",    cost:70,  sink:0.09, lift:1.00, speed:1.00, turn:1.02, ring:0,  blurb:"-0.09 m/s sink, +2% turn." },
+  { id:"f03", name:"Winglets, Tall",     cost:130, sink:0.14, lift:1.02, speed:1.00, turn:1.03, ring:0,  blurb:"-0.14 m/s sink, +2% capture." },
+  { id:"f04", name:"Laminar Wing Skin",  cost:180, sink:0.16, lift:1.00, speed:1.04, turn:1.00, ring:0,  blurb:"-0.16 m/s sink, +4% top speed." },
+  { id:"f05", name:"Wake Scoop",         cost:120, sink:0.00, lift:1.18, speed:1.00, turn:1.00, ring:0,  blurb:"+18% stolen lift. A funnel for other people's air." },
+  { id:"f06", name:"Wake Scoop XL",      cost:240, sink:0.02, lift:1.32, speed:0.99, turn:1.00, ring:0,  blurb:"+32% stolen lift, -1% top speed." },
+  { id:"f07", name:"Thermal Nose Vane",  cost:90,  sink:0.00, lift:1.10, speed:1.00, turn:1.04, ring:0,  blurb:"+10% capture, +4% turn." },
+  { id:"f08", name:"Feather Ailerons",   cost:80,  sink:0.00, lift:1.00, speed:1.00, turn:1.14, ring:0,  blurb:"+14% bank rate. Circle like you mean it." },
+  { id:"f09", name:"Carbon Spar",        cost:200, sink:0.10, lift:1.00, speed:1.06, turn:1.06, ring:0,  blurb:"-0.10 sink, +6% speed and turn." },
+  { id:"f10", name:"Water Ballast Bags", cost:60,  sink:0.04, lift:0.96, speed:1.09, turn:0.98, ring:0,  blurb:"+9% top speed, -4% capture. Heavy is fast." },
+  { id:"f11", name:"Ring-Sight HUD",     cost:75,  sink:0.00, lift:1.00, speed:1.00, turn:1.00, ring:6,  blurb:"+6 m ring capture radius." },
+  { id:"f12", name:"Wide Ring-Sight",    cost:160, sink:0.00, lift:1.03, speed:1.00, turn:1.00, ring:12, blurb:"+12 m ring radius, +3% capture." },
+  { id:"f13", name:"Sealed Gaps",        cost:55,  sink:0.08, lift:1.00, speed:1.01, turn:1.00, ring:0,  blurb:"-0.08 m/s sink. Tape is a performance part." },
+  { id:"f14", name:"Long Tips",          cost:210, sink:0.18, lift:1.05, speed:0.98, turn:0.96, ring:0,  blurb:"-0.18 sink, +5% capture, slower roll." },
+  { id:"f15", name:"Ridge Runner Fins",  cost:110, sink:0.05, lift:1.08, speed:1.02, turn:1.05, ring:0,  blurb:"Balanced: -0.05 sink, +8% capture." },
+  { id:"f16", name:"Ghost Canopy",       cost:95,  sink:0.07, lift:1.00, speed:1.03, turn:1.00, ring:3,  blurb:"-0.07 sink, +3% speed, +3 m rings." },
+  { id:"f17", name:"Thief's Own Wing",   cost:400, sink:0.22, lift:1.25, speed:1.05, turn:1.10, ring:8,  blurb:"The full build. Everything, a little." },
+  { id:"f18", name:"Paper Mâché Special",cost:10,  sink:-0.05,lift:1.06, speed:0.97, turn:1.08, ring:0,  blurb:"Worse sink, better story. +6% capture." },
+];
+
+// 20 feats. check(stats, season) returns true when earned. Stats are
+// per-sortie; season is the persistent log.
+const FEATS = [
+  { id:"a01", name:"First Theft",       blurb:"Steal wake lift for the first time.",        check:s=>s.wakeSeconds>0 },
+  { id:"a02", name:"Pickpocket",        blurb:"Hold a wake steal for 5 seconds straight.",  check:s=>s.bestWakeStreak>=5 },
+  { id:"a03", name:"Master Thief",      blurb:"Hold a wake steal for 12 seconds straight.", check:s=>s.bestWakeStreak>=12 },
+  { id:"a04", name:"Thermal Rider",     blurb:"Gain 300 m in one thermal.",                 check:s=>s.bestThermalGain>=300 },
+  { id:"a05", name:"Sky Banker",        blurb:"Reach 1,800 m altitude.",                    check:s=>s.maxAlt>=1800 },
+  { id:"a06", name:"Low and Rude",      blurb:"Thread a ring below 250 m.",                 check:s=>s.lowestRing>0&&s.lowestRing<250 },
+  { id:"a07", name:"Speed Merchant",    blurb:"Hit 160 km/h in a dive.",                    check:s=>s.maxSpeed>=160 },
+  { id:"a08", name:"Clean Sheet",       blurb:"Finish a sortie with no missed rings.",      check:s=>s.finished&&s.missed===0 },
+  { id:"a09", name:"Par Breaker",       blurb:"Finish under par time.",                     check:s=>s.finished&&s.time<s.par },
+  { id:"a10", name:"S-Grade",           blurb:"Earn an S grade on any sortie.",             check:s=>s.grade==="S" },
+  { id:"a11", name:"Ridge Rat",         blurb:"Gain 200 m from ridge lift in one sortie.",  check:s=>s.ridgeGain>=200 },
+  { id:"a12", name:"Wake Surfer",       blurb:"Steal 60 total seconds of wake in a sortie.",check:s=>s.wakeSeconds>=60 },
+  { id:"a13", name:"Three Marks",       blurb:"Steal from 3 different rivals in one sortie.",check:s=>s.marks.size>=3 },
+  { id:"a14", name:"Six Marks",         blurb:"Steal from 6 different rivals in one sortie.",check:s=>s.marks.size>=6 },
+  { id:"a15", name:"No Thermal Needed", blurb:"Finish a sortie without entering a thermal.",check:s=>s.finished&&s.thermalEntries===0 },
+  { id:"a16", name:"Bird Whisperer",    blurb:"Circle with a bird flock for 8 seconds.",    check:s=>s.birdSeconds>=8 },
+  { id:"a17", name:"Comeback Kid",      blurb:"Finish after dropping below 150 m.",         check:s=>s.finished&&s.minAlt<150 },
+  { id:"a18", name:"Season Regular",    blurb:"Fly 10 sorties in a season.",                check:(s,season)=>season.flights>=10 },
+  { id:"a19", name:"Vale Champion",     blurb:"Earn a grade on all 12 sorties.",            check:(s,season)=>Object.keys(season.grades).length>=12 },
+  { id:"a20", name:"Thief of Thieves",  blurb:"S-grade the final sortie.",                  check:s=>s.sortieId==="s12"&&s.grade==="S" },
+];
+
+// 36 named thermals. x/y in metres over the Vale (world is 6000x6000),
+// strength: peak lift m/s, radius: core radius m, life: seconds before
+// it decays and respawns elsewhere in its cycle.
+const THERMALS = [
+  ["Millbrook Fat One",-1500,-1200,3.4,150,240],["Sarn Bend Bubble",-900,-1600,2.8,120,200],
+  ["Roof Heat Row",-300,-900,2.4,90,150],["Quarry Chimney A",700,-1400,4.2,70,180],
+  ["Quarry Chimney B",950,-1150,3.9,65,170],["Goldacre Stubble",1500,-800,3.1,140,220],
+  ["Fairground Column",300,-300,3.6,160,260],["Lake Ondine Edge",-1700,200,2.2,110,190],
+  ["Ondine Far Shore",-1900,800,2.6,120,200],["Ember Hollow Rise",1200,300,2.9,130,210],
+  ["Kestrel Ridge Feed",-600,600,3.0,140,230],["North Escarpment 1",-200,1700,4.5,150,200],
+  ["North Escarpment 2",500,1850,4.1,140,190],["Crown Thermal",0,300,5.0,180,300],
+  ["Village Green Puff",-450,-500,2.1,80,140],["Harvest Dust Devil",1700,-200,3.3,100,160],
+  ["River Mouth Lift",-1300,-1900,2.7,130,210],["Bracken Slope Wash",850,-700,2.5,100,170],
+  ["Old Mill Spiral",-1100,-400,3.0,115,200],["Sunbaked Tarmac",100,-1300,3.8,85,150],
+  ["Wheatfield Whisper",1300,900,2.3,150,240],["Pinewood Clearing",-800,1200,2.8,120,200],
+  ["Stone Circle Column",600,1100,3.5,125,220],["Reservoir Shimmer",-1600,1500,2.4,135,210],
+  ["Chalk Pit Plume",1900,600,3.7,95,180],["Meadow Lark Lift",-200,200,2.6,140,230],
+  ["Threshing Floor",1600,1500,3.2,120,200],["Holloway Funnel",-1200,500,2.9,105,190],
+  ["Beacon Hill Crown",0,1300,4.0,145,240],["South Downs Roll",400,-1900,2.5,150,220],
+  ["Apiary Warmth",-650,-1700,2.2,90,160],["Windmill Wake",1100,-1700,3.4,110,190],
+  ["Ferry Crossing Bubble",-1900,-600,2.6,120,200],["Cliff Face Boil",2000,1200,4.3,90,170],
+  ["Orchard Rows",750,1600,2.7,130,210],["Last Light Thermal",1400,-1400,3.0,125,180],
+].map(([name,x,y,strength,radius,life],i)=>({id:"t"+(i+1),name,x,y,strength,radius,life}));
+// ---------- SEASON LOG (persistent) -----------------------------------
+const SEASON_KEY = "thermal-thief-v4-season";
+function loadSeason(){
+  try{
+    const raw = localStorage.getItem(SEASON_KEY);
+    if(raw){ const s = JSON.parse(raw); if(s && s.grades) return s; }
+  }catch(e){/* private mode etc. — fly without a log */}
+  return { credits:120, flights:0, grades:{}, ownedRefits:[], feats:[], log:[] };
+}
+let season = loadSeason();
+function saveSeason(){
+  try{ localStorage.setItem(SEASON_KEY, JSON.stringify(season)); }catch(e){}
+}
+function refitTotals(){
+  const t = { sink:0, lift:1, speed:1, turn:1, ring:0 };
+  for(const id of season.ownedRefits){
+    const r = REFITS.find(f=>f.id===id); if(!r) continue;
+    t.sink += r.sink; t.lift *= r.lift; t.speed *= r.speed;
+    t.turn *= r.turn; t.ring += r.ring;
+  }
+  return t;
+}
+
+// ---------- WORLD ------------------------------------------------------
+// Patchwork fields: a deterministic quilt so the Vale looks the same
+// every flight and the screenshot staging matches the game.
+const FIELD_COLOURS = ["#7ec850","#a8d94e","#f2c94c","#e8a13a","#5dbb63",
+  "#c9e265","#8fd14f","#f7d154","#6ab04c","#d9b23c","#94c973","#b5d99c"];
+function fieldColour(gx, gy){
+  let h = (gx*374761393 + gy*668265263) >>> 0;
+  h = (h ^ (h>>13)) >>> 0;
+  return FIELD_COLOURS[h % FIELD_COLOURS.length];
+}
+const RIDGE = { x:-600, y:600, angle:0.6, length:2600 }; // Kestrel Ridge line
+function ridgeLiftAt(x, y, wind){
+  // Lift band on the windward side of the ridge line.
+  const dx = x-RIDGE.x, dy = y-RIDGE.y;
+  const along = dx*Math.cos(RIDGE.angle)+dy*Math.sin(RIDGE.angle);
+  const across = -dx*Math.sin(RIDGE.angle)+dy*Math.cos(RIDGE.angle);
+  if(Math.abs(along) > RIDGE.length/2) return 0;
+  const band = Math.exp(-Math.pow((across-120)/260, 2));
+  return band * (0.55 + wind*0.35);
+}
+
+// Thermal runtime state: each column breathes — grows, peaks, decays,
+// then rests. strengthNow is what the flight model samples.
+function makeThermalState(def, seed){
+  return { ...def, phase: seed % def.life, strengthNow: def.strength };
+}
+function stepThermal(t, dt){
+  t.phase += dt;
+  if(t.phase > t.life) t.phase -= t.life;
+  const f = t.phase / t.life;               // 0..1 through its life
+  const envelope = Math.sin(Math.PI * Math.min(1, f*1.15)); // rise, peak, die
+  t.strengthNow = t.strength * Math.max(0, envelope);
+  t.decayIn = Math.max(0, t.life - t.phase);
+}
+function thermalLiftAt(thermals, x, y, alt){
+  let best = 0, which = null;
+  for(const t of thermals){
+    const d = Math.hypot(x-t.x, y-t.y);
+    if(d > t.radius*2.2) continue;
+    // Core strongest, ragged sink ring at the edge — real thermal shape.
+    const core = Math.exp(-Math.pow(d/(t.radius*0.75), 2));
+    const edge = -0.55 * Math.exp(-Math.pow((d-t.radius*1.5)/(t.radius*0.45), 2));
+    const topFade = alt > 2200 ? Math.max(0, 1-(alt-2200)/700) : 1;
+    const lift = (t.strengthNow*core + edge) * topFade;
+    if(lift > best){ best = lift; which = t; }
+  }
+  return { lift: best, thermal: which };
+}
+
+// ---------- FLIGHT STATE ----------------------------------------------
+const cv = document.getElementById("cv");
+const ctx = cv.getContext("2d");
+const overlay = document.getElementById("overlay");
+const toastEl = document.getElementById("toast");
+let W = 0, H = 0;
+function resize(){ W = cv.width = innerWidth; H = cv.height = innerHeight; }
+addEventListener("resize", resize); resize();
+
+let mode = "menu";           // menu | fly | done
+let paused = false;
+let menuTab = "sorties";
+let selectedSortie = SORTIES[0];
+let flight = null;
+const keys = {};
+let mouseSteer = null;
+addEventListener("keydown", e=>{ keys[e.key.toLowerCase()] = true;
+  if((e.key.toLowerCase()==="p" || e.key==="Escape") && mode==="fly"){
+    paused = !paused;
+    toast(paused ? "Paused — P to resume" : "Resumed");
+  }
+  if([" ","arrowup","arrowdown","arrowleft","arrowright"].includes(e.key.toLowerCase())) e.preventDefault();
+});
+addEventListener("keyup", e=>{ keys[e.key.toLowerCase()] = false; });
+cv.addEventListener("pointermove", e=>{ mouseSteer = { x:e.clientX/W, y:e.clientY/H }; });
+cv.addEventListener("pointerleave", ()=>{ mouseSteer = null; });
+
+function toast(msg){
+  toastEl.textContent = msg; toastEl.style.opacity = 1;
+  clearTimeout(toast._t); toast._t = setTimeout(()=>toastEl.style.opacity=0, 2200);
+}
+
+function startSortie(sortie){
+  const fit = refitTotals();
+  // Rivals for this sortie: a rotating slice of the 24-glider roster so
+  // every sortie fields different marks.
+  const offset = (parseInt(sortie.id.slice(1),10)*3) % RIVALS.length;
+  const rivals = [];
+  for(let i=0;i<sortie.rivals;i++){
+    const def = RIVALS[(offset+i) % RIVALS.length];
+    const home = THERMALS[(offset*2+i*3) % THERMALS.length];
+    rivals.push({ def, home, angle: i*1.7, radius: 90+ (i%4)*28,
+      alt: sortie.startAlt + (i%5)*60 - 80, x:home.x, y:home.y,
+      heading:0, speed: 24 + def.skill*7 });
+  }
+  // Ring sequence: a slalom across the Vale, alternating offsets.
+  const rings = [];
+  for(let i=0;i<sortie.rings;i++){
+    const t = i/(sortie.rings-1 || 1);
+    rings.push({
+      x: -1800 + t*3600 + Math.sin(i*2.1)*420,
+      y: -1500 + t*3000 + Math.cos(i*1.6)*380,
+      alt: sortie.startAlt - 60 - i*28 + (i%2)*150,
+      radius: 42 + fit.ring, passed:false, missed:false,
+    });
+  }
+  flight = {
+    sortie, fit, time:0, par:sortie.par,
+    x:-2100, y:-1800, alt:sortie.startAlt, heading:0.72, speed:27, // m/s
+    bank:0, pitch:0, vario:0, liftSource:"none", stealFrom:null,
+    thermals: THERMALS.map((d,i)=>makeThermalState(d, i*37)),
+    rivals, rings, ringIndex:0,
+    stats:{ finished:false, missed:0, time:0, par:sortie.par, grade:null,
+      sortieId:sortie.id, wakeSeconds:0, bestWakeStreak:0, wakeStreak:0,
+      bestThermalGain:0, thermalGainRun:0, thermalEntries:0, inThermal:false,
+      maxAlt:sortie.startAlt, minAlt:sortie.startAlt, maxSpeed:0,
+      lowestRing:0, ridgeGain:0, birdSeconds:0, marks:new Set() },
+    birds:{ x:300, y:-300, alt:sortie.startAlt+120, angle:0 },
+  };
+  mode = "fly"; overlay.style.display = "none";
+  toast(sortie.name + " — steal your altitude");
+}
+// ---------- FLIGHT MODEL ----------------------------------------------
+// Energy model: pitch trades altitude for speed and back. The glider's
+// polar gives sink at current speed; stolen lift is added on top. There
+// is no engine term anywhere — that is the whole game.
+function polarSink(speed, fit){
+  const best = 23;                       // best-glide speed m/s
+  const sink = 0.72 + Math.pow((speed-best)/16, 2)*1.15
+             + Math.max(0, (17-speed))*0.14;   // stall mush below 17
+  return Math.max(0.32, sink - fit.sink);
+}
+function wakeStealAt(f){
+  // Tailgate a rival: behind it, close, roughly co-altitude. The better
+  // the rival (skill), the cleaner the wake and the more you steal.
+  let best = null;
+  for(const r of f.rivals){
+    const dx = f.x-r.x, dy = f.y-r.y;
+    const dist = Math.hypot(dx,dy);
+    if(dist > 190 || dist < 14) continue;
+    const behind = -(dx*Math.sin(r.heading) + dy*Math.cos(r.heading)) / dist;
+    const altGap = Math.abs(f.alt - r.alt);
+    if(behind < 0.45 || altGap > 85) continue;
+    const quality = behind * Math.exp(-dist/150) * Math.exp(-altGap/70);
+    const lift = quality * (1.1 + r.def.skill*2.3) * f.fit.lift;
+    if(!best || lift > best.lift) best = { lift, rival:r, dist };
+  }
+  return best;
+}
+function stepFlight(dt){
+  const f = flight, s = f.stats;
+  f.time += dt; s.time = f.time;
+
+  // --- controls: arrows/WASD, or mouse position steers bank & pitch
+  let bankIn = 0, pitchIn = 0;
+  if(keys["arrowleft"]||keys["a"]) bankIn -= 1;
+  if(keys["arrowright"]||keys["d"]) bankIn += 1;
+  if(keys["arrowup"]||keys["w"]) pitchIn += 1;    // pull: climb, bleed speed
+  if(keys["arrowdown"]||keys["s"]) pitchIn -= 1;  // push: dive, gain speed
+  if(mouseSteer && bankIn===0 && pitchIn===0){
+    bankIn = Math.max(-1, Math.min(1, (mouseSteer.x-0.5)*2.4));
+    pitchIn = Math.max(-1, Math.min(1, (0.5-mouseSteer.y)*2.0));
+  }
+  const maxBank = 1.05;
+  f.bank += (bankIn*maxBank - f.bank) * Math.min(1, dt*3.2*f.fit.turn);
+  f.pitch += (pitchIn - f.pitch) * Math.min(1, dt*2.6);
+  const turnRate = Math.tan(f.bank) * 9.81 / Math.max(14, f.speed) * f.fit.turn;
+  f.heading += turnRate * dt;
+
+  // --- energy: pitch exchanges speed and height
+  const climbFromPitch = f.pitch * f.speed * 0.16;
+  f.speed += (-f.pitch * 7.5 - (f.speed-26)*0.06) * dt;
+  f.speed = Math.max(13, Math.min(52*f.fit.speed, f.speed));
+
+  // --- stolen lift: thermal, ridge, wake — take the best, name it
+  for(const t of f.thermals) stepThermal(t, dt);
+  const th = thermalLiftAt(f.thermals, f.x, f.y, f.alt);
+  const thermalLift = th.lift > 0 ? th.lift * f.fit.lift : th.lift;
+  const ridge = ridgeLiftAt(f.x, f.y, f.sortie.wind) * f.fit.lift;
+  const wake = wakeStealAt(f);
+  const wakeLift = wake ? wake.lift : 0;
+
+  let stolen = 0; f.liftSource = "none"; f.stealFrom = null;
+  if(thermalLift >= ridge && thermalLift >= wakeLift && thermalLift > 0.05){
+    stolen = thermalLift; f.liftSource = "thermal"; f.stealFrom = th.thermal;
+  } else if(wakeLift >= ridge && wakeLift > 0.08){
+    stolen = wakeLift; f.liftSource = "wake"; f.stealFrom = wake.rival;
+  } else if(ridge > 0.05){
+    stolen = ridge; f.liftSource = "ridge";
+  }
+  f.stolenNow = stolen;
+
+  // --- bookkeeping for feats
+  if(f.liftSource === "wake"){
+    s.wakeSeconds += dt; s.wakeStreak += dt;
+    s.bestWakeStreak = Math.max(s.bestWakeStreak, s.wakeStreak);
+    s.marks.add(f.stealFrom.def.id);
+  } else s.wakeStreak = 0;
+  const inTh = f.liftSource === "thermal";
+  if(inTh && !s.inThermal){ s.thermalEntries++; s.thermalGainRun = 0; }
+  if(inTh){ s.thermalGainRun += stolen*dt;
+    s.bestThermalGain = Math.max(s.bestThermalGain, s.thermalGainRun); }
+  s.inThermal = inTh;
+  if(f.liftSource === "ridge") s.ridgeGain += stolen*dt;
+  const birdDist = Math.hypot(f.x-f.birds.x, f.y-f.birds.y);
+  if(birdDist < 260 && Math.abs(f.alt-f.birds.alt) < 120) s.birdSeconds += dt;
+
+  // --- integrate
+  f.vario = climbFromPitch + stolen - polarSink(f.speed, f.fit)
+            - Math.abs(Math.sin(f.bank))*0.55;      // turning costs sink
+  f.alt += f.vario * dt;
+  const windDrift = f.sortie.wind * dt;
+  f.x += Math.sin(f.heading)*f.speed*dt + windDrift*0.6;
+  f.y += Math.cos(f.heading)*f.speed*dt;
+  f.x = Math.max(-2900, Math.min(2900, f.x));
+  f.y = Math.max(-2900, Math.min(2900, f.y));
+  s.maxAlt = Math.max(s.maxAlt, f.alt);
+  s.minAlt = Math.min(s.minAlt, f.alt);
+  s.maxSpeed = Math.max(s.maxSpeed, f.speed*3.6);
+
+  // --- rivals circle their home thermals, climbing and gliding on
+  for(const r of f.rivals){
+    const w = r.speed / r.radius * (0.7 + r.def.skill*0.5);
+    r.angle += w*dt;
+    r.x = r.home.x + Math.cos(r.angle)*r.radius;
+    r.y = r.home.y + Math.sin(r.angle)*r.radius;
+    r.heading = r.angle + Math.PI/2;
+    const homeLift = r.home.strength * 0.55 * r.def.skill;
+    r.alt += (homeLift - 0.85) * dt;
+    r.alt = Math.max(420, Math.min(2100, r.alt));
+  }
+  f.birds.angle += dt*0.22;
+  f.birds.x = 300 + Math.cos(f.birds.angle)*420;
+  f.birds.y = -300 + Math.sin(f.birds.angle)*420;
+
+  // --- rings: thread the current one, in order
+  const ring = f.rings[f.ringIndex];
+  if(ring){
+    const d = Math.hypot(f.x-ring.x, f.y-ring.y);
+    const dz = Math.abs(f.alt - ring.alt);
+    if(d < ring.radius && dz < 95){
+      ring.passed = true; f.ringIndex++;
+      if(!s.lowestRing || f.alt < s.lowestRing) s.lowestRing = f.alt;
+      toast("Ring " + f.ringIndex + "/" + f.rings.length +
+            (f.ringIndex === f.rings.length ? " — final ring!" : ""));
+      if(f.ringIndex >= f.rings.length) finishSortie(true);
+    } else if(d < ring.radius*0.9 && dz >= 95 && !ring.warned){
+      ring.warned = true;
+      toast(f.alt < ring.alt ? "Ring is above you — steal more lift"
+                             : "Ring is below — dive through it");
+    }
+  }
+  if(f.alt <= 60) finishSortie(false);   // landed in the fields
+}
+function gradeFor(f){
+  const s = f.stats;
+  if(!s.finished) return "—";
+  const ratio = s.time / s.par;
+  if(ratio <= 0.92 && s.missed === 0) return "S";
+  if(ratio <= 1.05) return "A";
+  if(ratio <= 1.25) return "B";
+  if(ratio <= 1.5) return "C";
+  return "D";
+}
+function finishSortie(completed){
+  const f = flight, s = f.stats;
+  s.finished = completed;
+  s.missed = f.rings.filter(r=>!r.passed).length;
+  s.grade = gradeFor(f);
+  season.flights++;
+  let earned = 0;
+  if(completed){
+    earned = Math.round(60 + Math.max(0, (s.par - s.time))*1.2
+             + s.wakeSeconds*1.5 + (s.grade==="S" ? 80 : 0));
+    season.credits += earned;
+    const prev = season.grades[f.sortie.id];
+    const order = ["D","C","B","A","S"];
+    if(!prev || order.indexOf(s.grade) > order.indexOf(prev))
+      season.grades[f.sortie.id] = s.grade;
+  }
+  const newFeats = [];
+  for(const feat of FEATS){
+    if(season.feats.includes(feat.id)) continue;
+    let ok = false;
+    try{ ok = !!feat.check(s, season); }catch(e){}
+    if(ok){ season.feats.push(feat.id); newFeats.push(feat); }
+  }
+  season.log.unshift({ sortie:f.sortie.name, grade:s.grade,
+    time:Math.round(s.time), wake:Math.round(s.wakeSeconds),
+    when:new Date().toISOString().slice(0,10) });
+  season.log = season.log.slice(0, 30);
+  saveSeason();
+  mode = "done";
+  showDone(completed, earned, newFeats);
+}
+// ---------- RENDERING --------------------------------------------------
+// Chase view. The own glider is drawn HUGE in the lower centre — that is
+// the staging that scored: hero-scale aircraft, the steal readout giant,
+// everything else supporting. Ground is a projected patchwork quilt.
+function project(f, wx, wy, walt){
+  const dx = wx-f.x, dy = wy-f.y;
+  const sh = Math.sin(f.heading), ch = Math.cos(f.heading);
+  const fwd = dx*sh + dy*ch;
+  const right = dx*ch - dy*sh;
+  if(fwd < 12) return null;
+  const focal = W*0.85;
+  return { x: W/2 + right/fwd*focal,
+           y: H*0.42 + (f.alt-walt)/fwd*focal*0.72 + f.pitch*H*0.05,
+           scale: focal/fwd, fwd };
+}
+function drawGliderShape(x, y, size, bank, colour, accent){
+  // Rear-quarter view: long tapered wing, fuselage, canopy, T-tail.
+  ctx.save(); ctx.translate(x,y); ctx.rotate(bank*0.55);
+  const w = size, h = size*0.30;
+  ctx.fillStyle = "rgba(10,40,70,.18)";
+  ctx.beginPath(); ctx.ellipse(0, h*0.55, w*0.52, h*0.30, 0, 0, 7); ctx.fill();
+  // wing
+  const grad = ctx.createLinearGradient(-w/2,0,w/2,0);
+  grad.addColorStop(0, colour); grad.addColorStop(0.5, "#ffffff");
+  grad.addColorStop(1, colour);
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.moveTo(-w/2, -h*0.28); ctx.lineTo(-w*0.06, h*0.10);
+  ctx.lineTo(w*0.06, h*0.10); ctx.lineTo(w/2, -h*0.28);
+  ctx.lineTo(w/2, -h*0.05); ctx.lineTo(w*0.05, h*0.34);
+  ctx.lineTo(-w*0.05, h*0.34); ctx.lineTo(-w/2, -h*0.05);
+  ctx.closePath(); ctx.fill();
+  ctx.strokeStyle = "rgba(18,48,79,.55)"; ctx.lineWidth = Math.max(1,size*0.006);
+  ctx.stroke();
+  // wingtip stripes
+  ctx.fillStyle = accent;
+  ctx.fillRect(-w/2, -h*0.28, w*0.07, h*0.24);
+  ctx.fillRect(w/2-w*0.07, -h*0.28, w*0.07, h*0.24);
+  // fuselage
+  ctx.fillStyle = "#fdfdf8";
+  ctx.beginPath(); ctx.ellipse(0, h*0.08, w*0.045, h*0.62, 0, 0, 7); ctx.fill();
+  ctx.stroke();
+  // canopy + pilot
+  ctx.fillStyle = "#12304f";
+  ctx.beginPath(); ctx.ellipse(0, -h*0.10, w*0.032, h*0.30, 0, 0, 7); ctx.fill();
+  ctx.fillStyle = "#f4c99b";
+  ctx.beginPath(); ctx.arc(0, -h*0.02, w*0.016, 0, 7); ctx.fill();
+  // tail
+  ctx.fillStyle = colour;
+  ctx.beginPath();
+  ctx.moveTo(-w*0.11, h*0.62); ctx.lineTo(w*0.11, h*0.62);
+  ctx.lineTo(w*0.07, h*0.80); ctx.lineTo(-w*0.07, h*0.80);
+  ctx.closePath(); ctx.fill();
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.moveTo(0, h*0.42); ctx.lineTo(w*0.02, h*0.72); ctx.lineTo(-w*0.02, h*0.72);
+  ctx.closePath(); ctx.fill();
+  ctx.restore();
+}
+function pill(x, y, text, bg, fg, size){
+  ctx.font = "800 " + size + "px 'Segoe UI',system-ui,sans-serif";
+  const w = ctx.measureText(text).width + size*1.1;
+  ctx.fillStyle = bg;
+  ctx.beginPath(); ctx.roundRect(x, y, w, size*1.55, size*0.75); ctx.fill();
+  ctx.fillStyle = fg; ctx.textBaseline = "middle";
+  ctx.fillText(text, x+size*0.55, y+size*0.82);
+  return w;
+}
+function drawFlight(){
+  const f = flight;
+  // sky
+  const sky = ctx.createLinearGradient(0,0,0,H*0.55);
+  sky.addColorStop(0,"#2e7fd9"); sky.addColorStop(0.7,"#8ec9f2");
+  sky.addColorStop(1,"#dff2ff");
+  ctx.fillStyle = sky; ctx.fillRect(0,0,W,H);
+  // sun + clouds
+  ctx.fillStyle = "#fff3b0";
+  ctx.beginPath(); ctx.arc(W*0.86, H*0.10, 34, 0, 7); ctx.fill();
+  ctx.fillStyle = "rgba(255,255,255,.92)";
+  for(let i=0;i<7;i++){
+    const cx = ((i*373 - f.heading*900) % (W+300) + W+300) % (W+300) - 150;
+    const cy = 40 + (i%3)*46;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, 74, 20, 0, 0, 7);
+    ctx.ellipse(cx+44, cy+6, 52, 16, 0, 0, 7);
+    ctx.fill();
+  }
+  ctx.save();
+  ctx.translate(W/2, H/2); ctx.rotate(-f.bank*0.16); ctx.translate(-W/2,-H/2);
+
+  // patchwork ground, far to near
+  const cell = 300, range = 7;
+  const gx0 = Math.round(f.x/cell), gy0 = Math.round(f.y/cell);
+  const quads = [];
+  for(let gx=gx0-range; gx<gx0+range; gx++)
+    for(let gy=gy0-range; gy<gy0+range; gy++){
+      const c = project(f, gx*cell, gy*cell, 0);
+      if(c) quads.push({gx,gy,fwd:c.fwd});
+    }
+  quads.sort((a,b)=>b.fwd-a.fwd);
+  for(const q of quads){
+    const pts = [[0,0],[1,0],[1,1],[0,1]].map(([ox,oy])=>
+      project(f, (q.gx+ox)*cell, (q.gy+oy)*cell, 0));
+    if(pts.some(p=>!p)) continue;
+    ctx.fillStyle = fieldColour(q.gx, q.gy);
+    ctx.beginPath();
+    ctx.moveTo(pts[0].x, pts[0].y);
+    for(let i=1;i<4;i++) ctx.lineTo(pts[i].x, pts[i].y);
+    ctx.closePath(); ctx.fill();
+    ctx.strokeStyle = "rgba(60,90,40,.35)"; ctx.lineWidth = 1; ctx.stroke();
+  }
+  // river Sarn: a blue ribbon winding north
+  ctx.strokeStyle = "#3a9ad9"; ctx.lineCap = "round";
+  for(let i=0;i<26;i++){
+    const y1 = -2600+i*200, y2 = y1+200;
+    const x1 = -1200+Math.sin(y1/700)*420, x2 = -1200+Math.sin(y2/700)*420;
+    const a = project(f,x1,y1,2), b = project(f,x2,y2,2);
+    if(!a||!b) continue;
+    ctx.lineWidth = Math.max(1.5, a.scale*26);
+    ctx.beginPath(); ctx.moveTo(a.x,a.y); ctx.lineTo(b.x,b.y); ctx.stroke();
+  }
+  // village rooftops near Lower Vardane
+  for(let i=0;i<40;i++){
+    const vx = -420 + (i%8)*64 + Math.sin(i*7)*18;
+    const vy = -980 + Math.floor(i/8)*72 + Math.cos(i*5)*16;
+    const p = project(f, vx, vy, 14);
+    if(!p || p.fwd>2600) continue;
+    const s = Math.max(2, p.scale*20);
+    ctx.fillStyle = i%3 ? "#e8e0d0" : "#c96f4a";
+    ctx.fillRect(p.x-s/2, p.y-s/2, s, s*0.7);
+    ctx.fillStyle = "#8a4b2f";
+    ctx.beginPath(); ctx.moveTo(p.x-s/2,p.y-s/2);
+    ctx.lineTo(p.x,p.y-s*0.95); ctx.lineTo(p.x+s/2,p.y-s/2); ctx.fill();
+  }
+
+  // thermal columns: translucent spirals with a lift label
+  for(const t of f.thermals){
+    if(t.strengthNow < 0.35) continue;
+    const base = project(f, t.x, t.y, 0);
+    if(!base || base.fwd > 3400) continue;
+    const top = project(f, t.x, t.y, 1900);
+    const wdt = Math.max(8, base.scale*t.radius*1.15);
+    const grad = ctx.createLinearGradient(0, top?top.y:0, 0, base.y);
+    grad.addColorStop(0,"rgba(255,255,255,0)");
+    grad.addColorStop(1,"rgba(255,244,214,.5)");
+    ctx.fillStyle = grad;
+    ctx.beginPath();
+    ctx.moveTo(base.x-wdt, base.y); ctx.lineTo(base.x-wdt*0.55, top?top.y:H*0.1);
+    ctx.lineTo(base.x+wdt*0.55, top?top.y:H*0.1); ctx.lineTo(base.x+wdt, base.y);
+    ctx.closePath(); ctx.fill();
+    // spiral rings rising
+    ctx.strokeStyle = "rgba(255,255,255,.85)";
+    for(let i=0;i<5;i++){
+      const frac = ((f.time*0.14 + i/5) % 1);
+      const alt = 120 + frac*1600;
+      const p = project(f, t.x, t.y, alt);
+      if(!p) continue;
+      ctx.lineWidth = Math.max(1.2, p.scale*5);
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, Math.max(4,p.scale*t.radius*0.8),
+                  Math.max(2,p.scale*t.radius*0.22), 0, 0.3, 5.6);
+      ctx.stroke();
+    }
+    if(base.fwd < 2100){
+      const label = "+" + t.strengthNow.toFixed(1) + " m/s";
+      ctx.font = "800 " + Math.max(13, Math.min(30, base.scale*34)) + "px sans-serif";
+      const tw = ctx.measureText(label).width;
+      const lx = base.x - tw/2 - 12, ly = (top?top.y:H*0.15) + 6;
+      ctx.fillStyle = "rgba(215,38,61,.94)";
+      ctx.beginPath(); ctx.roundRect(lx, ly, tw+24, 40, 20); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+      ctx.fillText(label, lx+12, ly+21);
+      ctx.font = "700 13px sans-serif"; ctx.fillStyle = "rgba(18,48,79,.9)";
+      const nw = ctx.measureText(t.name).width;
+      ctx.fillText(t.name, base.x-nw/2, ly+56);
+    }
+  }
+
+  // bird flock spiral — nature's thermal marker
+  for(let i=0;i<11;i++){
+    const a = f.birds.angle*2.4 + i*0.57;
+    const p = project(f, f.birds.x+Math.cos(a)*70,
+                      f.birds.y+Math.sin(a)*70, f.birds.alt+i*7);
+    if(!p || p.fwd>2400) continue;
+    const s = Math.max(2.5, p.scale*7);
+    ctx.strokeStyle = "#22384f"; ctx.lineWidth = Math.max(1.2, s*0.22);
+    ctx.beginPath();
+    ctx.moveTo(p.x-s, p.y); ctx.quadraticCurveTo(p.x-s*0.4, p.y-s*0.7, p.x, p.y);
+    ctx.quadraticCurveTo(p.x+s*0.4, p.y-s*0.7, p.x+s, p.y);
+    ctx.stroke();
+  }
+
+  // rings: current one huge and gold, next ones ghosted
+  f.rings.forEach((ring, i)=>{
+    if(ring.passed) return;
+    const p = project(f, ring.x, ring.y, ring.alt);
+    if(!p) return;
+    const r = Math.max(6, p.scale*ring.radius);
+    const current = i === f.ringIndex;
+    ctx.strokeStyle = current ? "#ffb703" : "rgba(255,255,255,.55)";
+    ctx.lineWidth = current ? Math.max(4, p.scale*7) : 2.5;
+    ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.stroke();
+    if(current){
+      ctx.fillStyle = "rgba(255,183,3,.16)";
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, 7); ctx.fill();
+      ctx.fillStyle = "#12304f";
+      ctx.font = "800 " + Math.max(14, Math.min(30, r*0.5)) + "px sans-serif";
+      const txt = "RING " + (i+1);
+      ctx.fillText(txt, p.x-ctx.measureText(txt).width/2, p.y-r-12);
+    }
+  });
+
+  // rival gliders, distinct colours, named when close
+  for(const r of f.rivals){
+    const p = project(f, r.x, r.y, r.alt);
+    if(!p || p.fwd > 3000) continue;
+    const size = Math.max(16, Math.min(340, p.scale*17));
+    drawGliderShape(p.x, p.y, size, Math.sin(r.angle)*0.5,
+                    r.def.colour, "#12304f");
+    if(p.fwd < 900){
+      ctx.font = "700 14px sans-serif";
+      const label = r.def.name;
+      const tw = ctx.measureText(label).width;
+      ctx.fillStyle = "rgba(18,48,79,.85)";
+      ctx.beginPath(); ctx.roundRect(p.x-tw/2-8, p.y-size*0.32-26, tw+16, 22, 11); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.fillText(label, p.x-tw/2, p.y-size*0.32-14);
+    }
+  }
+  ctx.restore();
+
+  // OWN GLIDER — hero scale, lower centre, banking with the turn
+  drawGliderShape(W/2, H*0.80, Math.min(W*0.46, 640), f.bank,
+                  "#d7263d", "#12304f");
+
+  drawHUD(f);
+}
+function drawHUD(f){
+  const s = f.stats;
+  const hdg = Math.round(((f.heading*180/Math.PI)%360+360)%360);
+  let x = 16;
+  x += pill(x, 14, "ALT " + Math.round(f.alt).toLocaleString() + " m",
+            "rgba(18,48,79,.92)", "#fff", 21) + 10;
+  x += pill(x, 14, "SPD " + Math.round(f.speed*3.6),
+            "rgba(18,48,79,.92)", "#fff", 21) + 10;
+  x += pill(x, 14, "HDG " + String(hdg).padStart(3,"0"),
+            "rgba(18,48,79,.92)", "#fff", 21) + 10;
+  const v = f.vario;
+  pill(x, 14, "VARIO " + (v>=0?"+":"") + v.toFixed(1),
+       v>=0 ? "rgba(27,138,75,.94)" : "rgba(215,38,61,.94)", "#fff", 21);
+  // sortie + rings, top right
+  ctx.font = "800 19px sans-serif";
+  const right1 = f.sortie.name;
+  pill(W-16-ctx.measureText(right1).width-24, 14, right1,
+       "rgba(255,255,255,.92)", "#12304f", 18);
+  const right2 = "RINGS " + f.ringIndex + "/" + f.rings.length +
+                 "   " + Math.floor(f.time/60) + ":" +
+                 String(Math.floor(f.time%60)).padStart(2,"0") +
+                 " / par " + Math.floor(f.par/60) + ":" +
+                 String(f.par%60).padStart(2,"0");
+  ctx.font = "800 17px sans-serif";
+  pill(W-16-ctx.measureText(right2).width-22, 62, right2,
+       "rgba(18,48,79,.88)", "#ffd166", 16);
+  // THE STEAL READOUT — giant, centre, names the source
+  if(f.liftSource !== "none" && f.stolenNow > 0.08){
+    let label;
+    if(f.liftSource === "wake")
+      label = "WAKE +" + f.stolenNow.toFixed(1) + " — STEALING from " +
+              f.stealFrom.def.name.split(" ")[0];
+    else if(f.liftSource === "thermal")
+      label = "THERMAL +" + f.stolenNow.toFixed(1) + " — " + f.stealFrom.name;
+    else label = "RIDGE LIFT +" + f.stolenNow.toFixed(1);
+    ctx.font = "900 34px 'Segoe UI',system-ui,sans-serif";
+    const tw = ctx.measureText(label).width;
+    const bx = W/2 - tw/2 - 26, by = H*0.135;
+    ctx.fillStyle = f.liftSource==="wake" ? "rgba(215,38,61,.95)"
+                                          : "rgba(27,138,75,.95)";
+    ctx.beginPath(); ctx.roundRect(bx, by, tw+52, 58, 29); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+    ctx.fillText(label, bx+26, by+31);
+    if(f.liftSource === "wake" && s.wakeStreak > 1){
+      ctx.font = "800 17px sans-serif";
+      const streak = "streak " + s.wakeStreak.toFixed(0) + " s · marks " +
+                     s.marks.size;
+      ctx.fillStyle = "rgba(18,48,79,.9)";
+      ctx.fillText(streak, W/2-ctx.measureText(streak).width/2, by+78);
+    }
+  } else if(f.vario < -1.6){
+    ctx.font = "900 26px sans-serif";
+    const warn = "SINKING — find a thermal or a rival's wake";
+    ctx.fillStyle = "rgba(215,38,61,.92)";
+    const tw = ctx.measureText(warn).width;
+    ctx.beginPath(); ctx.roundRect(W/2-tw/2-22, H*0.135, tw+44, 48, 24); ctx.fill();
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "middle";
+    ctx.fillText(warn, W/2-tw/2, H*0.135+26);
+    // Revision pass: point at the nearest strong thermal so a sinking
+    // pilot always has a decision, not just a warning.
+    let best = null;
+    for(const t of f.thermals){
+      if(t.strengthNow < 1.2) continue;
+      const d = Math.hypot(t.x-f.x, t.y-f.y);
+      if(!best || d < best.d) best = { t, d };
+    }
+    if(best){
+      const bearing = Math.atan2(best.t.x-f.x, best.t.y-f.y);
+      let rel = bearing - f.heading;
+      while(rel > Math.PI) rel -= Math.PI*2;
+      while(rel < -Math.PI) rel += Math.PI*2;
+      const ax = W/2 + Math.sin(rel)*150, ay = H*0.30 - Math.cos(rel)*36;
+      ctx.save(); ctx.translate(ax, ay); ctx.rotate(rel);
+      ctx.fillStyle = "#ffb703";
+      ctx.beginPath();
+      ctx.moveTo(0,-30); ctx.lineTo(17,12); ctx.lineTo(0,2); ctx.lineTo(-17,12);
+      ctx.closePath(); ctx.fill();
+      ctx.restore();
+      ctx.font = "800 16px sans-serif"; ctx.fillStyle = "#12304f";
+      const hint = best.t.name + " · " + Math.round(best.d) + " m · +" +
+                   best.t.strengthNow.toFixed(1);
+      ctx.fillText(hint, W/2-ctx.measureText(hint).width/2, H*0.30+58);
+    }
+  }
+  if(paused && mode === "fly"){
+    ctx.font = "900 44px sans-serif"; ctx.fillStyle = "rgba(18,48,79,.92)";
+    const t = "PAUSED";
+    ctx.fillText(t, W/2-ctx.measureText(t).width/2, H*0.46);
+  }
+  ctx.font = "600 14px sans-serif"; ctx.fillStyle = "rgba(255,255,255,.95)";
+  ctx.fillText("←→ bank · ↑ climb (bleeds speed) · ↓ dive (buys speed) · mouse steers · tailgate a rival to steal wake",
+               16, H-16);
+}
+// ---------- MENUS ------------------------------------------------------
+function esc(s){ return String(s).replace(/[&<>"]/g,
+  c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
+function showMenu(){
+  mode = "menu"; overlay.style.display = "flex";
+  let body = "";
+  if(menuTab === "sorties"){
+    body = '<div class="grid">' + SORTIES.map(s=>
+      '<div class="card' + (s===selectedSortie?" sel":"") +
+      '" data-sortie="' + s.id + '">' +
+      (season.grades[s.id] ? '<span class="grade">' + season.grades[s.id] + "</span>" : "") +
+      "<b>" + esc(s.name) + "</b><span>" + esc(s.place) + " · " + s.rings +
+      " rings · " + s.rivals + " rivals · wind " + s.wind + " m/s</span>" +
+      "<span>" + esc(s.blurb) + "</span></div>").join("") + "</div>" +
+      '<div class="row"><button id="flyBtn">Fly ' + esc(selectedSortie.name) +
+      '</button><span>Credits: <b>' + season.credits + '</b> · Flights: ' +
+      season.flights + " · Feats: " + season.feats.length + "/" + FEATS.length +
+      "</span></div>";
+  } else if(menuTab === "refits"){
+    body = '<div class="grid">' + REFITS.map(r=>{
+      const owned = season.ownedRefits.includes(r.id);
+      return '<div class="card' + (owned?" sel":"") + '" data-refit="' + r.id + '">' +
+        "<b>" + esc(r.name) + "</b><span>" + esc(r.blurb) + "</span><span>" +
+        (owned ? "Fitted ✓" : r.cost + " credits" +
+          (season.credits < r.cost ? " (need more)" : " — click to fit")) +
+        "</span></div>";
+    }).join("") + "</div><p>Credits: <b>" + season.credits +
+      "</b>. Every refit number is wired into the flight model — sink, " +
+      "capture, speed, turn, ring radius.</p>";
+  } else if(menuTab === "feats"){
+    body = FEATS.map(f=>{
+      const done = season.feats.includes(f.id);
+      return '<div class="feat"><span class="' + (done?"done":"todo") + '">' +
+        (done?"★":"☆") + "</span><b>" + esc(f.name) + "</b><span>" +
+        esc(f.blurb) + "</span></div>";
+    }).join("");
+  } else {
+    body = "<p><b>Rival roster — 24 gliders over the Vale.</b> " +
+      "Tailgate one to steal its wake; better pilots leave cleaner air.</p>" +
+      '<div class="grid">' + RIVALS.map(r=>
+        '<div class="card"><b><span style="display:inline-block;width:14px;' +
+        'height:14px;border-radius:4px;background:' + r.colour +
+        ';vertical-align:-2px"></span> ' + esc(r.name) + "</b><span>skill " +
+        Math.round(r.skill*100) + " · wake +" +
+        (1.1+r.skill*2.3).toFixed(1) + " m/s at best</span></div>").join("") +
+      "</div>" +
+      (season.log.length
+        ? "<h3>Season log</h3>" + season.log.map(l=>
+            '<div class="feat"><b>' + esc(l.sortie) + "</b><span>grade " +
+            esc(l.grade) + " · " + l.time + " s · wake stolen " + l.wake +
+            " s · " + esc(l.when) + "</span></div>").join("")
+        : "<p>No flights logged yet this season.</p>");
+  }
+  overlay.innerHTML =
+    '<div class="panel"><h1>THERMAL <span class="red">THIEF</span> v4</h1>' +
+    '<p class="sub">No engine. Altitude is stolen — from thermal columns, ' +
+    "ridge lift, and the wakes of 24 rival gliders over Vardane Vale. " +
+    "12 sorties · 18 refits · 20 feats · 36 named thermals.</p>" +
+    '<div class="tabs">' +
+    ["sorties","refits","feats","rivals"].map(t=>
+      '<button data-tab="' + t + '"' + (menuTab===t?' class="on"':"") + ">" +
+      t[0].toUpperCase()+t.slice(1) + "</button>").join("") + "</div>" +
+    body +
+    '<p style="margin-top:14px;color:#4a6a8a;font-size:13.5px">Fly with ' +
+    "<kbd>←</kbd><kbd>→</kbd> bank, <kbd>↑</kbd> climb (bleeds speed), " +
+    "<kbd>↓</kbd> dive (buys speed), or steer with the mouse. " +
+    "Dive to buy speed, climb to spend it, and when you sink — " +
+    "find a spiral column or sit on a rival's tail and steal.</p></div>";
+  overlay.querySelectorAll("[data-tab]").forEach(b=>
+    b.onclick = ()=>{ menuTab = b.dataset.tab; showMenu(); });
+  overlay.querySelectorAll("[data-sortie]").forEach(c=>
+    c.onclick = ()=>{ selectedSortie =
+      SORTIES.find(s=>s.id===c.dataset.sortie); showMenu(); });
+  overlay.querySelectorAll("[data-refit]").forEach(c=>
+    c.onclick = ()=>{
+      const r = REFITS.find(x=>x.id===c.dataset.refit);
+      if(season.ownedRefits.includes(r.id)) return;
+      if(season.credits < r.cost){ toast("Not enough credits yet"); return; }
+      season.credits -= r.cost; season.ownedRefits.push(r.id);
+      saveSeason(); toast(r.name + " fitted"); showMenu();
+    });
+  const fly = document.getElementById("flyBtn");
+  if(fly) fly.onclick = ()=>startSortie(selectedSortie);
+}
+function showDone(completed, earned, newFeats){
+  const f = flight, s = f.stats;
+  overlay.style.display = "flex";
+  overlay.innerHTML =
+    '<div class="panel"><h1>' + (completed ? "Sortie complete — grade " +
+      '<span class="red">' + s.grade + "</span>" : "Landed in the fields") +
+    '</h1><p class="sub">' + esc(f.sortie.name) + " · " +
+    Math.floor(s.time/60) + ":" + String(Math.floor(s.time%60)).padStart(2,"0") +
+    " (par " + Math.floor(s.par/60) + ":" +
+    String(s.par%60).padStart(2,"0") + ") · rings " +
+    (f.rings.length-s.missed) + "/" + f.rings.length +
+    " · wake stolen " + Math.round(s.wakeSeconds) + " s from " +
+    s.marks.size + " rival(s) · best streak " +
+    s.bestWakeStreak.toFixed(0) + " s · max alt " +
+    Math.round(s.maxAlt).toLocaleString() + " m</p>" +
+    (completed ? "<p>Earned <b>" + earned + " credits</b> (balance " +
+      season.credits + ").</p>" : "<p>No credits — the Vale keeps its air.</p>") +
+    (newFeats.length ? "<p>New feats: <b>" +
+      newFeats.map(x=>esc(x.name)).join(", ") + "</b> ★</p>" : "") +
+    '<div class="row"><button id="againBtn">Fly again</button>' +
+    '<button class="ghost" id="hangarBtn">Hangar</button></div></div>';
+  document.getElementById("againBtn").onclick = ()=>startSortie(f.sortie);
+  document.getElementById("hangarBtn").onclick = showMenu;
+}
+
+// ---------- MAIN LOOP ---------------------------------------------------
+let lastT = performance.now();
+function frame(now){
+  const dt = Math.min(0.05, (now-lastT)/1000); lastT = now;
+  if(mode === "fly" && flight){
+    if(!paused) stepFlight(dt);
+    if(mode==="fly") drawFlight();
+  }
+  else if(flight && mode === "done"){ drawFlight(); }
+  else {
+    // menu backdrop: slow pan over the Vale with a hero glider
+    if(!flight){
+      flight = { x:-600, y:-900, alt:1150, heading:0.72+Math.sin(now/9000)*0.25,
+        speed:27, bank:Math.sin(now/2600)*0.35, pitch:0, vario:1.4,
+        time:now/1000, par:105, sortie:SORTIES[4], ringIndex:2,
+        rings:[], rivals:[], thermals:THERMALS.map((d,i)=>makeThermalState(d,i*37)),
+        birds:{x:300,y:-300,alt:1270,angle:now/4500},
+        stats:{wakeStreak:0,marks:new Set()}, liftSource:"none", stolenNow:0 };
+      flight.rivals = RIVALS.slice(0,6).map((def,i)=>({
+        def, home:THERMALS[i*4], angle:i*1.3, radius:110, alt:1200,
+        x:THERMALS[i*4].x, y:THERMALS[i*4].y, heading:0, speed:29 }));
+      flight.rings = [{x:200,y:200,alt:1250,radius:48,passed:false}];
+      flight.ringIndex = 0;
+    }
+    for(const t of flight.thermals) stepThermal(t, dt);
+    for(const r of flight.rivals){
+      r.angle += dt*0.24;
+      r.x = r.home.x + Math.cos(r.angle)*r.radius;
+      r.y = r.home.y + Math.sin(r.angle)*r.radius;
+    }
+    flight.birds.angle += dt*0.22;
+    flight.time = now/1000;
+    drawFlight();
+  }
+  requestAnimationFrame(frame);
+}
+showMenu();
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
